@@ -1,1 +1,20 @@
-
+[
+    {
+        "build": "24H326",
+        "version": "15.8.4",
+        "date": "2026-12-14",
+        "sha1sum": "",
+        "name": "MetallibSupportPkg 15.8.4 build 24H326",
+        "seen": "2026-12-17",
+        "url": "https://github.com/pyquick/MetallibSupportPkg/releases/download/15.8.4-24H326/MetallibSupportPkg-15.8.4-24H326.pkg"
+    },
+    {
+        "build": "24A335",
+        "version": "15.0",
+        "date": "2024-09-16",
+        "sha1sum": "24fb273caae55fe9f878f8b3edc32e1be119379a",
+        "name": "MetallibSupportPkg 15.0 build 24A335",
+        "seen": "2026-10-14",
+        "url": "https://github.com/pyquick/MetallibSupportPkg/releases/download/15.0-24A335/MetallibSupportPkg-15.0-24A335.pkg"
+    }
+]
