@@ -1,6 +1,12 @@
 name: CI - Retry runs starved of runners
 
 on:
+  workflow_run:
+    workflows:
+      - "CI - Patch latest metallib's"
+      - "CI - Patch Sequoia latest metallib's"
+    types:
+      - completed
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
