@@ -24,10 +24,16 @@ jobs:
             const cutoff = Date.now() - 90 * 60 * 1000;
 
             const runs = await github.rest.actions.listWorkflowRunsForRepo({
-              owner, repo, per_page: 30, status: 'completed'
+              owner, repo, per_page: 30
             });
 
+            const seenWorkflows = new Set();
             for (const run of runs.data.workflow_runs) {
+              // Only look at the latest run of each workflow so superseded
+              // failures are never re-run.
+              if (seenWorkflows.has(run.workflow_id)) continue;
+              seenWorkflows.add(run.workflow_id);
+
               if (!['schedule', 'push'].includes(run.event)) continue;
               if (!['failure', 'cancelled'].includes(run.conclusion)) continue;
               if (run.run_attempt >= MAX_ATTEMPTS) continue;
@@ -36,10 +42,11 @@ jobs:
               const jobs = await github.rest.actions.listJobsForWorkflowRun({
                 owner, repo, run_id: run.id
               });
-              const acquired = jobs.data.jobs.some(job => job.runner_name);
-              if (acquired) continue;
+              // A starved job is cancelled before any step runs and never gets a runner.
+              const starved = jobs.data.jobs.some(job => job.conclusion === 'cancelled' && !job.runner_name);
+              if (!starved) continue;
 
-              core.info(`Re-running ${run.name} #${run.run_number} (attempt ${run.run_attempt}, id ${run.id}): no runner was ever acquired`);
+              core.info(`Re-running ${run.name} #${run.run_number} (attempt ${run.run_attempt}, id ${run.id}): runner was not acquired`);
               try {
                 await github.rest.actions.reRunWorkflow({ owner, repo, run_id: run.id });
               } catch (err) {
