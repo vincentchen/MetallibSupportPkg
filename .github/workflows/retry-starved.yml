@@ -1,0 +1,48 @@
+name: CI - Retry runs starved of runners
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    name: Retry scheduled runs cancelled before runner acquisition
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run starved scheduled runs
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const MAX_ATTEMPTS = 6;
+            const cutoff = Date.now() - 90 * 60 * 1000;
+
+            const runs = await github.rest.actions.listWorkflowRunsForRepo({
+              owner, repo, per_page: 30, status: 'completed'
+            });
+
+            for (const run of runs.data.workflow_runs) {
+              if (!['schedule', 'push'].includes(run.event)) continue;
+              if (!['failure', 'cancelled'].includes(run.conclusion)) continue;
+              if (run.run_attempt >= MAX_ATTEMPTS) continue;
+              if (new Date(run.updated_at).getTime() < cutoff) continue;
+
+              const jobs = await github.rest.actions.listJobsForWorkflowRun({
+                owner, repo, run_id: run.id
+              });
+              const acquired = jobs.data.jobs.some(job => job.runner_name);
+              if (acquired) continue;
+
+              core.info(`Re-running ${run.name} #${run.run_number} (attempt ${run.run_attempt}, id ${run.id}): no runner was ever acquired`);
+              try {
+                await github.rest.actions.reRunWorkflow({ owner, repo, run_id: run.id });
+              } catch (err) {
+                core.warning(`Could not re-run ${run.id}: ${err.message}`);
+              }
+            }
