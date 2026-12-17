@@ -10,7 +10,8 @@ from ..network import NetworkUtilities
 class CIInfo:
 
     def __init__(self) -> None:
-        self._url = "https://api.github.com/repos/pyquick/MetallibSupportPkg/releases?per_page=100000"
+        repository = os.environ.get("GITHUB_REPOSITORY", "pyquick/MetallibSupportPkg")
+        self._url = f"https://api.github.com/repos/{repository}/releases?per_page=100000"
 
 
     def published_releases(self) -> list[str]:

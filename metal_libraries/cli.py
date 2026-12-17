@@ -19,6 +19,32 @@ from .utils.ci_info      import CIInfo
 from .utils.patch_format import GenerateSysPatchDictionary
 
 
+ALWAYS_IGNORED_BUILDS = ["25D771280a","25D771400a","25D770870v","25D770870b","24A5264n"]
+
+
+def _ci_published_builds() -> list[str]:
+    """
+    Return builds published as releases in this repository, plus always-ignored builds
+    """
+    builds_to_ignore = CIInfo().published_releases()
+    builds_to_ignore.extend(ALWAYS_IGNORED_BUILDS)
+    return builds_to_ignore
+
+
+def check(os_version: int = None) -> str:
+    """
+    Checks whether the latest macOS release has changed since the last published release
+
+    Parameters:
+    - os_version: int, target macOS major version (e.g. 15 or 26). If None, targets 26.
+
+    Returns:
+    - build string of the latest unpublished release, or an empty string if already published
+    """
+    os_versions = [os_version] if os_version else [26]
+    return FetchIPSW(_ci_published_builds(), os_versions=os_versions, skip_if_published=True).check()
+
+
 def download(ci: bool = False, os_version: int = None, target: str = None) -> str:
     """
     Fetches and downloads latest IPSW
@@ -31,17 +57,17 @@ def download(ci: bool = False, os_version: int = None, target: str = None) -> st
     Returns:
     - IPSW file path
     """
-    builds_to_ignore = ["25D771280a","25D771400a","25D770870v","25D770870b","24A5264n"]
+    builds_to_ignore = list(ALWAYS_IGNORED_BUILDS)
     if ci is True:
-        builds_to_ignore = CIInfo().published_releases()
-        builds_to_ignore.append("25D771280a")
-        builds_to_ignore.append("25D771400a")
-        builds_to_ignore.append("25D770870v")
-        builds_to_ignore.append("25D770870b")
-        builds_to_ignore.append("24A5264n")
+        builds_to_ignore = _ci_published_builds()
 
     os_versions = [os_version] if os_version else [26]
-    url = FetchIPSW(builds_to_ignore, os_versions=os_versions, target=target).fetch()
+    url = FetchIPSW(
+        builds_to_ignore,
+        os_versions=os_versions,
+        target=target,
+        skip_if_published=ci,
+    ).fetch()
     if url is None or url == {}:
         return ""
     file = DownloadFile(url).file()
@@ -145,6 +171,7 @@ def build_sys_patch(input: str, ci: bool = False) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Download, extract, fetch, and patch Metal libraries.")
     parser.add_argument("-d", "--download",               action="store_true", help="Download the latest IPSW.")
+    parser.add_argument("--check",                        action="store_true", help="Check whether the latest macOS release differs from the published releases.")
     parser.add_argument("-e", "--extract",                type=str,            help="Extract the system volume from an IPSW.")
     parser.add_argument("-f", "--fetch",                  type=str,            help="Fetch Metal libraries from the system volume.")
     parser.add_argument("-p", "--patch",                  type=str,            help="Patch Metal libraries.")
@@ -166,6 +193,8 @@ def main() -> None:
 
     if args.download:
         result = download(args.continuous_integration, args.os_version, args.target)
+    elif args.check:
+        result = check(args.os_version)
     elif args.extract:
         result = extract(args.extract)
     elif args.fetch:

@@ -7,6 +7,7 @@ on:
     branches-ignore:
       - gh-pages
   workflow_dispatch:
+    
 
 concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -16,8 +17,39 @@ env:
   PYTHONUNBUFFERED: 1
 
 jobs:
+  check:
+    name: Check for new macOS Sequoia release
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.BUILD }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: 3.14
+
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt
+
+      - name: Check latest release against published releases
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BUILD=$(python3 metallib.py --check --os-version 15)
+          echo "BUILD=${BUILD}" >> $GITHUB_OUTPUT
+          if [ -n "${BUILD}" ]; then
+            echo "New unpublished build: ${BUILD}"
+          else
+            echo "Latest release is already published; skipping build"
+          fi
+
   build:
     name: CI - Patch macOS Sequoia metallib's
+    needs: check
+    if: needs.check.outputs.build != ''
     runs-on: macos-26
 
     strategy:
@@ -53,9 +85,9 @@ jobs:
       - name: Install dependencies
         run: python3 -m pip install -r requirements.txt
 
-      - name: Download latest Tahoe IPSW
+      - name: Download latest Sequoia IPSW
         run: |
-          IPSW_FILE=$(python3 metallib.py --download --continuous-integration --os-version 15)
+          IPSW_FILE=$(python3 metallib.py --download --continuous-integration --os-version 15 --target "${{ needs.check.outputs.build }}")
           echo "IPSW_FILE=${IPSW_FILE}" >> $GITHUB_OUTPUT
         id: download
 

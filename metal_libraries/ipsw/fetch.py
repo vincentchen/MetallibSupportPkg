@@ -20,10 +20,11 @@ def _log(msg: str) -> None:
 
 class FetchIPSW:
 
-    def __init__(self, builds_to_ignore: list = [], os_versions: list = [15, 26], target: str = None) -> None:
+    def __init__(self, builds_to_ignore: list = [], os_versions: list = [15, 26], target: str = None, skip_if_published: bool = False) -> None:
         self._builds_to_ignore = builds_to_ignore
         self._os_versions = os_versions
         self._target = target
+        self._skip_if_published = skip_if_published
         self._version_ranges = [
             (packaging.version.parse(str(v)), packaging.version.parse(f"{v}.99.99"))
             for v in os_versions
@@ -72,7 +73,10 @@ class FetchIPSW:
                 if not self._matches_target(item):
                     filtered_count += 1
                     continue
-            elif item["build"] in self._builds_to_ignore:
+            elif item["build"] in self._builds_to_ignore and not self._skip_if_published:
+                # In skip_if_published mode the ignore list is the set of
+                # published builds: pick the latest release first, then skip
+                # the whole run if that release was already published.
                 filtered_count += 1
                 continue
 
@@ -139,26 +143,20 @@ class FetchIPSW:
             installer_variants.sort(key=lambda x: (x["Type"] != "ipsw", x["Variant"] != "Public"))
 
         deduplicated = [variants[0] for variants in installers_by_build.values()]
-        deduplicated.sort(key=lambda x: (x["Variant"] == "Public", x["Type"] == "ipsw", x["Date"]), reverse=True)
+        # Newest public release first; IPSW only breaks ties within the same date.
+        deduplicated.sort(key=lambda x: (x["Variant"] == "Public", x["Date"], x["Type"] == "ipsw"), reverse=True)
 
         _log(f"[IPSW Fetch] After deduplication: {len(deduplicated)} unique builds")
-
-        # Filter out OTAs - only keep IPSW for reliable downloads
-        ipsw_only = [x for x in deduplicated if x["Type"] == "ipsw"]
-        _log(f"[IPSW Fetch] IPSW candidates: {len(ipsw_only)}")
-
-        if ipsw_only:
-            best = ipsw_only[0]
-            _log(f"[IPSW Fetch] Best match: {best['Name']} {best['Version']} ({best['Build']}) - {best['Type']} - {best['Variant']}")
-            return ipsw_only
+        _log(f"[IPSW Fetch] IPSW candidates: {sum(1 for x in deduplicated if x['Type'] == 'ipsw')}")
 
         if deduplicated:
-            _log("[IPSW Fetch] WARNING: No IPSW available, falling back to OTA")
             best = deduplicated[0]
-            # AppleDB lists many OTA assets for a build: one full update and
-            # several deltas. Deltas cannot be used standalone, so pick the
-            # largest asset.
-            best = self._pick_full_ota(installers_by_build.get(best["Build"], [best]))
+            if best["Type"] == "ota":
+                _log("[IPSW Fetch] WARNING: No IPSW available, falling back to OTA")
+                # AppleDB lists many OTA assets for a build: one full update and
+                # several deltas. Deltas cannot be used standalone, so pick the
+                # largest asset.
+                best = self._pick_full_ota(installers_by_build.get(best["Build"], [best]))
             _log(f"[IPSW Fetch] Best match: {best['Name']} {best['Version']} ({best['Build']}) - {best['Type']} - {best['Variant']}")
             return [best]
 
@@ -226,17 +224,42 @@ class FetchIPSW:
             plistlib.dump(info, file)
 
 
-    def fetch(self) -> dict:
+    def _latest_unpublished(self) -> dict:
         """
-        Fetch latest macOS installer
+        Return the latest candidate unless it matches an already published build
         """
         _log("[IPSW Fetch] Starting IPSW fetch...")
         result = self._fetch_apple_db_items()
         if len(result) == 0:
             _log("[IPSW Fetch] ERROR: No valid IPSW found (all builds filtered or AppleDB empty)")
             return {}
-        MetallibSupportPkgManifest(result[0]).update_manifest()
-        self._save_info(result[0])
-        _log(f"[IPSW Fetch] SUCCESS: Selected {result[0]['Version']} ({result[0]['Build']})")
-        _log(f"[IPSW Fetch] URL: {result[0]['URL'][:80]}...")
-        return result[0]["URL"]
+        latest = result[0]
+        if self._skip_if_published and not self._target and latest["Build"] in self._builds_to_ignore:
+            _log(f"[IPSW Fetch] Latest release {latest['Version']} ({latest['Build']}) is already published; skipping build")
+            return {}
+        return latest
+
+
+    def check(self) -> str:
+        """
+        Return the latest unpublished build, or an empty string if the latest release is already published
+        """
+        latest = self._latest_unpublished()
+        if not latest:
+            return ""
+        _log(f"[IPSW Fetch] Latest unpublished release: {latest['Version']} ({latest['Build']})")
+        return latest["Build"]
+
+
+    def fetch(self) -> dict:
+        """
+        Fetch latest macOS installer
+        """
+        latest = self._latest_unpublished()
+        if not latest:
+            return {}
+        MetallibSupportPkgManifest(latest).update_manifest()
+        self._save_info(latest)
+        _log(f"[IPSW Fetch] SUCCESS: Selected {latest['Version']} ({latest['Build']})")
+        _log(f"[IPSW Fetch] URL: {latest['URL'][:80]}...")
+        return latest["URL"]
